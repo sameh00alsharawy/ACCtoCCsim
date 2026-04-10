@@ -1,36 +1,47 @@
 # Design and Simulation of a Switching Controller for Adaptive and Standard Cruise Control
 
-*Note: This project serves as a foundational exploration of model-based design, demonstrating the translation of physical kinematic constraints into optimized digital logic for control systems.*
+*Note: This project serves as a foundational exploration of model-based design, demonstrating the end-to-end development of vehicle longitudinal control systems and the translation of physical kinematic constraints into optimized digital logic.*
 
-## 📌 Project Overview
-This project models the longitudinal dynamics of a vehicle and develops a robust switching system between a Standard Cruise Control (CC) and an Adaptive Cruise Control (ACC) system. The core focus of this repository is the **model-based design of the switching logic**, which was derived using formal digital logic and Boolean minimization to ensure an efficient, hardware-ready architecture (e.g., for FPGA deployment).
+##  Project Overview
+This project focuses on the modeling and control of vehicle longitudinal dynamics. It involves the development of two distinct control systems—a Standard Cruise Control (CC) and an Adaptive Cruise Control (ACC)—and the design of a robust, hardware-optimized switching logic to manage the transition between them safely. 
 
-The system was simulated and validated entirely within a **MATLAB/Simulink** environment.
-
----
-
-## ⚙️ System Architecture & Physical Constraints
-To prevent dangerous collisions and avoid rapid, unstable oscillation between the two controllers, the driving environment ahead of the vehicle is divided into three distinct physical zones based on the relative distance ($d\_rel$) to the leading vehicle:
-
-* **Zone 1 (Z1 - Danger Zone):** $d\_rel < d\_safe$. The system must switch to ACC to maintain a safe following distance.
-* **Zone 2 (Z2 - Buffer Zone):** $d\_safe \le d\_rel \le d\_safe + m$. A hysteresis buffer zone. The system maintains its current controller state to prevent high-frequency switching oscillation.
-* **Zone 3 (Z3 - Safe Zone):** $d\_rel > d\_safe + m$. The path is clear, and the system defaults to standard CC.
+The entire system was modeled, simulated, and validated using **MATLAB/Simulink**.
 
 ---
 
-## 🧠 Digital Logic Derivation
+##  1. Vehicle Longitudinal Dynamics Modeling
+Before implementing the controllers, the physical dynamics of the vehicle were mathematically modeled to ensure realistic simulation. The plant model accounts for the primary forces acting on the vehicle in the longitudinal direction, including:
+* **Tractive/Braking Force:** The control input from the powertrain and braking system.
+* **Aerodynamic Drag:** Modeled as a function of the vehicle's squared velocity.
+* **Rolling Resistance & Incline:** Accounting for friction and road gradients.
 
-Rather than relying on complex, resource-heavy software branching, the zone constraints were translated directly into combinational digital logic. This approach is highly optimized for downstream HDL synthesis.
+This dynamic plant model serves as the foundation for tuning and testing the subsequent control algorithms.
 
-### 1. Defining the Boolean Variables
-We map the physical distance inequalities and the current state to binary variables:
+---
+
+##  2. Controller Design
+
+### Cruise Control (CC)
+The standard CC system was designed to maintain a driver-set target velocity. The controller computes the necessary control effort (acceleration/braking) to minimize the error between the vehicle's current speed and the reference speed, ensuring smooth and passenger-comfortable velocity tracking in the absence of leading traffic.
+
+### Adaptive Cruise Control (ACC)
+The ACC system steps in when a leading vehicle is detected. Instead of tracking a fixed speed, the ACC regulates the vehicle's speed to maintain a dynamic safe following distance ($d\_safe$). The controller continuously processes the relative distance ($d\_rel$) and the relative velocity between the ego vehicle and the leader to ensure collision avoidance while maintaining traffic flow.
+
+---
+
+##  3. Digital Switching Logic & Hardware Translation
+To manage the transition between CC and ACC, a model-based switching system was developed. Rather than relying on complex software branching, the zone constraints were translated directly into combinational digital logic—highly optimized for downstream HDL synthesis (e.g., FPGA deployment).
+
+### Defining the Physical Zones
+* **Zone 1 (Z1 - Danger Zone):** $d\_rel < d\_safe$. System must switch to ACC.
+* **Zone 2 (Z2 - Buffer Zone):** $d\_safe \le d\_rel \le d\_safe + m$. A hysteresis buffer to prevent high-frequency switching oscillation.
+* **Zone 3 (Z3 - Safe Zone):** $d\_rel > d\_safe + m$. Path is clear, default to CC.
+
+### Boolean Variables & Truth Table
 * **A:** $d\_rel < d\_safe$ (1 if true, 0 if false)
 * **B:** $d\_rel > d\_safe + m$ (1 if true, 0 if false)
 * **D:** Current Controller State (0 = CC active, 1 = ACC active)
 * **y:** Output Switching Signal (0 = Switch to CC, 1 = Switch to ACC)
-
-### 2. The Truth Table
-Based on the physical zone rules, the following truth table dictates the system's behavior:
 
 | A ($d\_rel < d\_safe$) | B ($d\_rel > d\_safe+m$) | D (Current State) | y (Output State) | Active Zone |
 |:---:|:---:|:---:|:---:|:---:|
@@ -43,33 +54,25 @@ Based on the physical zone rules, the following truth table dictates the system'
 | 1 | 1 | 0 | **X** | Impossible State |
 | 1 | 1 | 1 | **X** | Impossible State |
 
-*(Note: A and B can never be 1 simultaneously due to the physical parameters, resulting in "Don't Care" (X) conditions).*
-
-### 3. Boolean Minimization
-Extracting the Sum of Products (SOP) from the truth table yields the initial Boolean expression for $y$:
-
+### Boolean Minimization
+Extracting the Sum of Products (SOP) yields:  
 $$y = \overline{A}\overline{B}D + A\overline{B}\overline{D} + A\overline{B}D$$
 
-Using Boolean algebra, this expression is minimized for hardware efficiency:
-1. Factor out $A\overline{B}$:
-   $$y = \overline{A}\overline{B}D + A\overline{B}(\overline{D} + D)$$
-2. Apply identity $(\overline{D} + D = 1)$:
-   $$y = \overline{A}\overline{B}D + A\overline{B}$$
-3. Factor out $\overline{B}$:
-   $$y = \overline{B}(\overline{A}D + A)$$
-4. Apply the distributive law of absorption $(\overline{A}D + A = D + A)$:
-   $$y = \overline{B}(D + A)$$
+Minimizing for hardware efficiency:
+1. Factor out $A\overline{B}$: $y = \overline{A}\overline{B}D + A\overline{B}(\overline{D} + D)$
+2. Apply identity $(\overline{D} + D = 1)$: $y = \overline{A}\overline{B}D + A\overline{B}$
+3. Factor out $\overline{B}$: $y = \overline{B}(\overline{A}D + A)$
+4. Apply absorption $(\overline{A}D + A = D + A)$: **$y = \overline{B}(D + A)$**
 
-### 4. Final Hardware Implementation Model
-The minimized logic, **$y = \overline{B}(D + A)$**, controls the final output multiplexer of the system. 
-
-The final control signal ($U$) sent to the vehicle's powertrain is mathematically represented as:
+### Final Implementation Model
+The minimized logic, **$y = \overline{B}(D + A)$**, controls the final output multiplexer of the system, mathematically represented as:
 $$U = y \cdot ACC + (1 - y) \cdot CC$$
 
-In a hardware context, this combinational logic efficiently drives a 2-to-1 multiplexer, selecting between the computed ACC torque and CC torque with minimal area overhead.
+This combinational logic efficiently drives a 2-to-1 multiplexer, selecting between the computed ACC and CC control efforts with minimal computational overhead.
 
 ---
 
-## 🛠️ Tools & Technologies
-* **MATLAB / Simulink:** Used for dynamic system modeling, block diagram implementation of the boolean logic, and real-time driving scenario simulation.
-* **Digital Logic Design:** Truth tables, Boolean minimization, and multiplexer-based hardware abstraction.
+##  Tools & Technologies
+* **MATLAB / Simulink:** Dynamic system modeling, control theory implementation, and real-time driving scenario simulation.
+* **Control Systems:** PID control, kinematic modeling, longitudinal vehicle dynamics.
+* **Digital Logic Design:** Truth tables, Boolean minimization, and multiplexer-based hardware abstraction for switching systems.
